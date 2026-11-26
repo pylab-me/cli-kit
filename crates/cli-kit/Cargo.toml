@@ -1,11 +1,14 @@
 [package]
 name = "cli-kit"
-version = "0.1.0"
+version = "0.2.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Presentation layer for friendly CLIs: declarative menus, form prompts, and aligned terminal rendering. Zero dependencies; argument parsing stays with clap."
+description = "Presentation layer for friendly CLIs: declarative menus, form prompts, and aligned terminal rendering. No parser and no UI framework; the only dependencies are the unicode-width and unicode-segmentation data tables."
 
-# Intentionally empty: cli-kit is std-only and must never depend on a
-# parser, so it can sit under any argument-parsing layer.
+# The only dependencies are Unicode data tables (cell width and grapheme
+# boundaries). No argument parser, no terminal/UI framework: parsing stays
+# with the application (clap by default), and rendering stays line-based.
 [dependencies]
+unicode-width = "0.2"
+unicode-segmentation = "1"

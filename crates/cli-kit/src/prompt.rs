@@ -163,6 +163,40 @@ pub fn select_one_from(
     }
 }
 
+/// Ask until `parse` accepts the line. The closure both parses and
+/// validates (returning a human-readable error), so handlers never write
+/// their own retry loops for typed form fields — numbers, addresses,
+/// dates, names with rules. Navigation words still interrupt.
+pub fn ask_parsed_from<T, E: std::fmt::Display>(
+    input: &mut impl BufRead,
+    output: &mut impl Write,
+    label: &str,
+    mut parse: impl FnMut(&str) -> std::result::Result<T, E>,
+) -> Result<T> {
+    loop {
+        let value = prompt_line_from(input, output, &format!("{label}: "))?;
+        match parse(&value) {
+            Ok(parsed) => return Ok(parsed),
+            Err(error) => writeln!(
+                output,
+                "Invalid value: {error}. Try again, or type 'q' to cancel."
+            )?,
+        }
+    }
+}
+
+pub fn ask_parsed<T, E: std::fmt::Display>(
+    label: &str,
+    parse: impl FnMut(&str) -> std::result::Result<T, E>,
+) -> Result<T> {
+    ask_parsed_from(
+        &mut io::stdin().lock(),
+        &mut io::stdout().lock(),
+        label,
+        parse,
+    )
+}
+
 pub fn select_one(label: &str, items: &[String]) -> Result<String> {
     select_one_from(
         &mut io::stdin().lock(),
@@ -211,6 +245,26 @@ mod tests {
         assert!(yes.unwrap());
         let (no, _) = run("n\n", |i, o| ask_yes_no_from(i, o, "Ok", true));
         assert!(!no.unwrap());
+    }
+
+    #[test]
+    fn ask_parsed_retries_until_valid() {
+        let parse = |value: &str| {
+            value
+                .parse::<u32>()
+                .map_err(|_| "not a number".to_string())
+                .and_then(|n| {
+                    if n <= 10 {
+                        Ok(n)
+                    } else {
+                        Err("too big".to_string())
+                    }
+                })
+        };
+        let (result, out) = run("abc\n99\n3\n", |i, o| ask_parsed_from(i, o, "Count", parse));
+        assert_eq!(result.unwrap(), 3);
+        assert!(out.contains("Invalid value: not a number"));
+        assert!(out.contains("Invalid value: too big"));
     }
 
     #[test]

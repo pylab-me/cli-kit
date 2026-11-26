@@ -13,8 +13,12 @@ shared design of wg-friend and FlowArk's `flowark-cli`.
 
 Rules that keep the layers honest:
 
-- cli-kit has **zero dependencies** and never imports a parser. Swap clap
-  for something smaller later and nothing here changes.
+- cli-kit never imports a parser and has no UI-framework dependency; its
+  only dependencies are the `unicode-width` and `unicode-segmentation`
+  data tables (terminal cell width and grapheme boundaries are Unicode
+  data problems — approximating them with char counts misaligns CJK text
+  and can split combining characters). Swap clap for something smaller
+  later and nothing here changes.
 - A menu selection constructs the **same command value** the parser would
   have produced and enters the **same handler**. The menu is another input
   method for the command surface, never a second implementation.
@@ -32,14 +36,28 @@ interaction degrade to plain text), and Ctrl-C stays the terminal's.
 
 ## Contents
 
-- `menu` — static `MenuSpec`/`MenuItem` declarations, `run_menu`,
-  `run_submenu`. Declaration order is operator workflow order.
-- `prompt` — `ask_text`, `ask_yes_no`, `select_one`. Reserved words
-  navigate (`q`/`cancel` = back, `qq`/`quit` = exit) and travel as a typed
-  `PromptFlow` interrupt, never as stringly-typed errors.
-- `render` — `Tone`, `Table`, `KvRow`, `status_badge`, section headings.
-  Colour policy: `NO_COLOR` wins, `CLICOLOR_FORCE` forces, otherwise a
-  real terminal without `TERM=dumb`.
+- `menu` — two shapes sharing one core: static `MenuSpec`/`MenuItem`
+  constants for fixed workflows, and owned `DynMenuSpec`/`DynMenuItem`
+  built at runtime from live state (interfaces, clients, sessions).
+  Declaration order is operator workflow order. Specs are built through
+  constructors (`#[non_exhaustive]`), so the API can grow fields without
+  breaking declarations.
+- `prompt` — `ask_text`, `ask_yes_no`, `select_one`, and
+  `ask_parsed::<T>` (parse + validate with retry, so handlers never
+  hand-roll validation loops). Reserved words navigate (`q`/`cancel` =
+  back, `qq`/`quit` = exit) and travel as a typed `PromptFlow`
+  interrupt, never as stringly-typed errors.
+- `render` — `Tone`, `Table`, `KvRow`, `status_badge` (with
+  `status_badge_with` for application-injected vocabulary), section
+  headings, `wrap_text`, `truncate_middle`. All alignment uses terminal
+  cell width (CJK = 2 cells, combining marks = 0) and all cutting/wrapping
+  lands on grapheme boundaries. Colour policy: `NO_COLOR` wins,
+  `CLICOLOR_FORCE` forces, otherwise a real terminal without `TERM=dumb`.
+- `session` — a `Session` bundles input, output, and a `ColorChoice`
+  (`Auto`/`Always`/`Never`, e.g. from a `--color` flag) so menus, forms,
+  and rendering in one program share one policy and one pair of
+  channels; menu actions receive the session, so their prompts never
+  open a hidden second channel.
 
 ## Demo
 

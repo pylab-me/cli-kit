@@ -54,7 +54,7 @@ pub fn paint(value: &str, tone: Tone, bold: bool) -> String {
     paint_with(value, tone, bold, colors_enabled())
 }
 
-pub(crate) fn paint_with(value: &str, tone: Tone, bold: bool, color: bool) -> String {
+pub fn paint_with(value: &str, tone: Tone, bold: bool, color: bool) -> String {
     if !color {
         return value.to_owned();
     }
@@ -176,7 +176,9 @@ impl Table {
         self.render_with(colors_enabled())
     }
 
-    fn render_with(&self, color: bool) -> String {
+    /// Render with an explicit colour decision (e.g. from a
+    /// [`crate::Session`]), instead of consulting the environment.
+    pub fn render_with(&self, color: bool) -> String {
         if self.headers.is_empty() {
             return String::new();
         }
@@ -231,7 +233,20 @@ pub fn print_table(table: &Table) {
 /// A short status word painted by meaning: running/ok/yes are good,
 /// failed/missing/down are bad, degraded/stale are warnings.
 pub fn status_badge(text: &str) -> String {
-    let tone = status_tone(text);
+    status_badge_with(text, &[])
+}
+
+/// Like [`status_badge`], but the application may inject its own
+/// word-to-tone mapping (matched case-insensitively, first hit wins)
+/// ahead of the built-in defaults — domain vocabulary belongs to the
+/// application, the defaults are only a starting set.
+pub fn status_badge_with(text: &str, mapping: &[(&str, Tone)]) -> String {
+    let normalized = text.trim().to_ascii_lowercase();
+    let tone = mapping
+        .iter()
+        .find(|(word, _)| *word == normalized)
+        .map(|(_, tone)| *tone)
+        .unwrap_or_else(|| status_tone(text));
     paint_with(text, tone, true, colors_enabled())
 }
 
@@ -252,22 +267,124 @@ pub fn yes_no(value: bool) -> String {
 
 /// Truncate in the middle with an ellipsis, keeping both ends visible
 /// (for long ids and paths where the tail matters as much as the head).
-pub fn truncate_middle(value: &str, max_len: usize) -> String {
-    let chars = value.chars().collect::<Vec<_>>();
-    if chars.len() <= max_len || max_len <= 5 {
+/// `max_width` is in terminal cells; cuts land on grapheme boundaries,
+/// so a combining mark or a ZWJ emoji sequence is never split.
+pub fn truncate_middle(value: &str, max_width: usize) -> String {
+    use unicode_segmentation::UnicodeSegmentation;
+    if display_width(value) <= max_width {
         return value.to_string();
     }
-    let left = (max_len.saturating_sub(1)) / 2;
-    let right = max_len.saturating_sub(left + 1);
-    let start = chars.iter().take(left).collect::<String>();
-    let end = chars.iter().rev().take(right).rev().collect::<String>();
+    if max_width < 4 {
+        return grapheme_prefix(value, max_width);
+    }
+    let budget = max_width - 1; // the ellipsis occupies one cell
+    let left_budget = budget / 2;
+    let right_budget = budget - left_budget;
+    let start = grapheme_prefix(value, left_budget);
+    let graphemes = value.graphemes(true).collect::<Vec<_>>();
+    let mut end = String::new();
+    let mut end_width = 0;
+    for grapheme in graphemes.iter().rev() {
+        let width = grapheme_width(grapheme);
+        if end_width + width > right_budget {
+            break;
+        }
+        end_width += width;
+        end.insert_str(0, grapheme);
+    }
     format!("{start}…{end}")
 }
 
-/// Display width as character count with ANSI sequences stripped. Wide
-/// (CJK) glyph handling is deliberately out of scope for this layer.
+fn grapheme_prefix(value: &str, max_width: usize) -> String {
+    use unicode_segmentation::UnicodeSegmentation;
+    let mut out = String::new();
+    let mut width = 0;
+    for grapheme in value.graphemes(true) {
+        let grapheme_width = grapheme_width(grapheme);
+        if width + grapheme_width > max_width {
+            break;
+        }
+        width += grapheme_width;
+        out.push_str(grapheme);
+    }
+    out
+}
+
+fn grapheme_width(grapheme: &str) -> usize {
+    use unicode_width::UnicodeWidthStr;
+    grapheme.width()
+}
+
+/// Wrap text to a maximum display width in terminal cells. Breaks prefer
+/// the last space on the line (word wrap); a run without spaces — CJK
+/// text, a long id — breaks at the width, always on a grapheme boundary.
+/// Existing newlines are preserved as paragraph breaks.
+pub fn wrap_text(text: &str, max_width: usize) -> Vec<String> {
+    use unicode_segmentation::UnicodeSegmentation;
+    let max_width = max_width.max(1);
+    let mut lines = Vec::new();
+    for paragraph in text.split('\n') {
+        if paragraph.is_empty() {
+            lines.push(String::new());
+            continue;
+        }
+        let mut current = String::new();
+        let mut current_width = 0usize;
+        // Byte index just past the last space in `current`, and the
+        // display width up to (not including) that space.
+        let mut last_break: Option<(usize, usize)> = None;
+        for grapheme in paragraph.graphemes(true) {
+            let width = grapheme_width(grapheme);
+            if grapheme == " " {
+                if current_width == 0 {
+                    continue; // never start a line with a space
+                }
+                last_break = Some((current.len() + 1, current_width));
+                current.push(' ');
+                current_width += 1;
+                continue;
+            }
+            if current_width + width > max_width && current_width > 0 {
+                match last_break {
+                    Some((break_at, break_width))
+                        if break_width > 0 && break_at <= current.len() =>
+                    {
+                        let carried = current[break_at..].to_string();
+                        let carried_width = current_width - break_width - 1;
+                        lines.push(current[..break_at - 1].to_string());
+                        current = carried;
+                        current_width = carried_width;
+                        last_break = None;
+                    }
+                    _ => {
+                        lines.push(std::mem::take(&mut current));
+                        current_width = 0;
+                        last_break = None;
+                    }
+                }
+            }
+            current.push_str(grapheme);
+            current_width += width;
+        }
+        lines.push(current);
+    }
+    lines
+}
+
+/// Display width in terminal cells, per Unicode East Asian Width, with
+/// ANSI sequences stripped: CJK glyphs count 2, combining marks and
+/// control characters count 0. This — never byte or char count — is the
+/// only width that alignment may use.
 pub fn display_width(value: &str) -> usize {
-    strip_ansi(value).chars().count()
+    use unicode_width::UnicodeWidthStr;
+    strip_ansi(value).width()
+}
+
+/// Like [`display_width`], but ambiguous-width characters (e.g. Greek,
+/// Cyrillic, some punctuation) count as wide, for CJK locales.
+pub fn display_width_cjk(value: &str) -> usize {
+    use unicode_width::UnicodeWidthStr;
+    strip_ansi(value).width_cjk()
 }
 
 pub fn strip_ansi(value: &str) -> String {
@@ -288,9 +405,15 @@ pub fn strip_ansi(value: &str) -> String {
     out
 }
 
-fn pad_right(value: &str, width: usize) -> String {
+/// Pad on the right with spaces until the value occupies `width`
+/// terminal cells (measured with [`display_width`], so CJK text aligns).
+pub fn pad_to_width(value: &str, width: usize) -> String {
     let pad = width.saturating_sub(display_width(value));
     format!("{value}{}", " ".repeat(pad))
+}
+
+fn pad_right(value: &str, width: usize) -> String {
+    pad_to_width(value, width)
 }
 
 #[cfg(test)]
@@ -325,6 +448,51 @@ mod tests {
     fn truncate_middle_keeps_both_ends() {
         assert_eq!(truncate_middle("abcdefghij", 7), "abc…hij");
         assert_eq!(truncate_middle("short", 7), "short");
+    }
+
+    #[test]
+    fn display_width_counts_terminal_cells() {
+        assert_eq!(display_width("中文"), 4);
+        assert_eq!(display_width("a中b"), 4);
+        assert_eq!(display_width("e\u{301}"), 1); // combining accent adds 0
+        assert_eq!(display_width("hello"), 5);
+    }
+
+    #[test]
+    fn table_aligns_cjk_cells_by_cells_not_chars() {
+        let mut table = Table::new(vec!["名称".into(), "STATE".into()]);
+        table.push_row(vec!["接口".into(), "up".into()]);
+        table.push_row(vec!["ab".into(), "down".into()]);
+        let rendered = table.render_with(false);
+        let lines = rendered.lines().collect::<Vec<_>>();
+        // Header cells: 名称 is 4 cells wide, ab padded to 4 -> aligned.
+        assert_eq!(lines[2], "接口  up   ");
+        assert_eq!(lines[3], "ab    down ");
+    }
+
+    #[test]
+    fn truncate_never_splits_a_grapheme() {
+        // The combining-accent grapheme must survive whole or not at all.
+        let value = "abcde\u{301}fghij";
+        let out = truncate_middle(value, 7);
+        assert!(display_width(&out) <= 7);
+        assert!(out.contains('…'));
+    }
+
+    #[test]
+    fn wrap_prefers_spaces_and_breaks_cjk_at_width() {
+        assert_eq!(
+            wrap_text("hello world again", 11),
+            vec!["hello world".to_string(), "again".to_string()]
+        );
+        assert_eq!(
+            wrap_text("中文中文中文", 4),
+            vec!["中文".to_string(), "中文".to_string(), "中文".to_string()]
+        );
+        assert_eq!(
+            wrap_text("abcdefgh", 3),
+            vec!["abc".to_string(), "def".to_string(), "gh".to_string()]
+        );
     }
 
     #[test]

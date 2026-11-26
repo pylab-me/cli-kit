@@ -12,10 +12,17 @@
 //!   same handler; the menu is another input method for the command
 //!   surface, never a second implementation of it.
 //!
-//! Everything is std-only, TTY-aware (colour and interaction degrade to
-//! plain text when piped), and navigation is typed: forms and menus report
+//! Everything is TTY-aware (colour and interaction degrade to plain
+//! text when piped), and navigation is typed: forms and menus report
 //! "back" / "quit" as [`PromptFlow`] values inside [`Error`], never as
-//! stringly-typed failures.
+//! stringly-typed failures. The only dependencies are the
+//! `unicode-width` and `unicode-segmentation` data tables — terminal
+//! cell width and grapheme boundaries are Unicode data problems, not
+//! things to approximate with char counts.
+//!
+//! One-shot stdio helpers live on the modules; a program that mixes
+//! menus, forms, and rendering should drive them through a [`Session`]
+//! so input, output, and colour policy stay consistent.
 //!
 //! Non-goal: this is not a TUI. No alternate screen, no raw mode, no
 //! key-event loop, no cursor addressing, no redraw — it prints lines and
@@ -24,13 +31,18 @@
 pub mod menu;
 pub mod prompt;
 pub mod render;
+pub mod session;
 
 use std::fmt;
 use std::io;
 
-pub use menu::{MenuChoice, MenuItem, MenuSpec, run_menu, run_submenu};
+pub use menu::{
+    DynMenuChoice, DynMenuItem, DynMenuSpec, MenuChoice, MenuItem, MenuSpec, run_dyn_menu,
+    run_dyn_submenu, run_menu, run_submenu,
+};
 pub use prompt::PromptFlow;
 pub use render::Tone;
+pub use session::{ColorChoice, Session};
 
 /// Errors a presentation flow can end with. `Interrupt` is navigation, not
 /// failure: it carries the user's intent to leave the current form or the

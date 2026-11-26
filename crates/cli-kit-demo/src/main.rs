@@ -14,7 +14,7 @@ use anyhow::Result;
 use clap::{CommandFactory, Parser, Subcommand};
 use cli_kit::finish_session;
 use cli_kit::menu::{MenuItem, MenuSpec, run_submenu};
-use cli_kit::prompt::ask_text;
+use cli_kit::prompt::{ask_parsed, ask_text};
 use cli_kit::render::{Table, Tone, kv, print_kv_rows, print_message, print_section, status_badge};
 
 #[derive(Parser, Debug)]
@@ -39,37 +39,31 @@ enum Commands {
     },
     /// Run the built-in checks and render their outcomes.
     Doctor,
+    /// Print a numbered list; asks with validation when count is missing.
+    Count {
+        /// How many items, 1 to 16.
+        count: Option<u32>,
+    },
 }
 
-const ROOT_MENU: MenuSpec = MenuSpec {
-    title: "cli-kit-demo",
-    subtitle_lines: &["Dual-mode reference: menus guide, handlers work."],
-    items: &[
-        MenuItem {
-            number: "1",
-            key: "status",
-            aliases: &["st"],
-            label: "Status",
-            description: "Show the rendered status view",
-        },
-        MenuItem {
-            number: "2",
-            key: "greet",
-            aliases: &[],
-            label: "Greet",
-            description: "Greet someone (asks for the name)",
-        },
-        MenuItem {
-            number: "3",
-            key: "doctor",
-            aliases: &["check"],
-            label: "Doctor",
-            description: "Run the built-in checks",
-        },
+const ROOT_MENU: MenuSpec = MenuSpec::new(
+    "cli-kit-demo",
+    &[
+        MenuItem::new("1", "status", "Status", "Show the rendered status view")
+            .with_aliases(&["st"]),
+        MenuItem::new("2", "greet", "Greet", "Greet someone (asks for the name)"),
+        MenuItem::new("3", "doctor", "Doctor", "Run the built-in checks").with_aliases(&["check"]),
+        MenuItem::new(
+            "4",
+            "count",
+            "Count",
+            "Print a numbered list (asks, validated)",
+        ),
     ],
-    q_label: "exit",
-    invalid_hint: "Unknown selection; enter a number or action name.",
-};
+)
+.with_subtitle_lines(&["Dual-mode reference: menus guide, handlers work."])
+.with_q_label("exit")
+.with_invalid_hint("Unknown selection; enter a number or action name.");
 
 /// The one place menu keys become command values. Keeping this mapping
 /// total and trivial is what makes the menu a faithful input method for
@@ -79,6 +73,7 @@ fn command_for_key(key: &str) -> Option<Commands> {
         "status" => Some(Commands::Status),
         "greet" => Some(Commands::Greet { name: None }),
         "doctor" => Some(Commands::Doctor),
+        "count" => Some(Commands::Count { count: None }),
         _ => None,
     }
 }
@@ -134,6 +129,27 @@ fn run_command(command: Commands) -> cli_kit::Result<()> {
                 }),
             ]);
             cli_kit::render::print_table(&table);
+            Ok(())
+        }
+        Commands::Count { count } => {
+            let count = match count {
+                Some(count) => count,
+                None => ask_parsed("Count (1-16)", |value: &str| {
+                    value
+                        .parse::<u32>()
+                        .map_err(|_| "not a number".to_string())
+                        .and_then(|n| {
+                            if (1..=16).contains(&n) {
+                                Ok(n)
+                            } else {
+                                Err("out of range 1-16".to_string())
+                            }
+                        })
+                })?,
+            };
+            for index in 1..=count {
+                println!("  item {index}");
+            }
             Ok(())
         }
     }
