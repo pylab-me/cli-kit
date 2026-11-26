@@ -1,0 +1,86 @@
+//! cli-kit: the presentation layer for friendly command-line programs.
+//!
+//! Three layers, three jobs, no overlap:
+//!
+//! - **Parsing** is *not* here. Use clap (or any parser) to turn argv into a
+//!   typed command value. cli-kit never imports a parser.
+//! - **Presentation** is here: [`menu`] guides a user who does not know the
+//!   command surface, [`prompt`] fills in missing values as a form, and
+//!   [`render`] draws aligned, tone-aware terminal output.
+//! - **Handlers** stay in the application. A menu selection must construct
+//!   the same command value the parser would have produced and enter the
+//!   same handler; the menu is another input method for the command
+//!   surface, never a second implementation of it.
+//!
+//! Everything is std-only, TTY-aware (colour and interaction degrade to
+//! plain text when piped), and navigation is typed: forms and menus report
+//! "back" / "quit" as [`PromptFlow`] values inside [`Error`], never as
+//! stringly-typed failures.
+//!
+//! Non-goal: this is not a TUI. No alternate screen, no raw mode, no
+//! key-event loop, no cursor addressing, no redraw — it prints lines and
+//! reads lines, so output survives in scrollback and through pipes.
+
+pub mod menu;
+pub mod prompt;
+pub mod render;
+
+use std::fmt;
+use std::io;
+
+pub use menu::{MenuChoice, MenuItem, MenuSpec, run_menu, run_submenu};
+pub use prompt::PromptFlow;
+pub use render::Tone;
+
+/// Errors a presentation flow can end with. `Interrupt` is navigation, not
+/// failure: it carries the user's intent to leave the current form or the
+/// whole session, and handlers should let it unwind to the owning menu.
+#[derive(Debug)]
+pub enum Error {
+    Io(io::Error),
+    Interrupt(PromptFlow),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::Io(error) => write!(f, "{error}"),
+            Error::Interrupt(PromptFlow::Back) => f.write_str("form cancelled"),
+            Error::Interrupt(PromptFlow::QuitAll) => f.write_str("interactive session ended"),
+        }
+    }
+}
+
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Error::Io(error) => Some(error),
+            Error::Interrupt(_) => None,
+        }
+    }
+}
+
+impl From<io::Error> for Error {
+    fn from(error: io::Error) -> Self {
+        Error::Io(error)
+    }
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// Split a finished form/menu action into "navigation happened" versus a
+/// real outcome. Menus use this to return to the menu on Back and to leave
+/// on QuitAll without treating either as a command failure.
+pub fn action_flow(result: Result<()>) -> Result<Option<PromptFlow>> {
+    match result {
+        Ok(()) => Ok(None),
+        Err(Error::Interrupt(flow)) => Ok(Some(flow)),
+        Err(error) => Err(error),
+    }
+}
+
+/// For standalone (non-menu) commands that prompt: navigation ends the
+/// command normally, while real failures keep their error status.
+pub fn finish_session(result: Result<()>) -> Result<()> {
+    action_flow(result).map(|_| ())
+}

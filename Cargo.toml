@@ -1,0 +1,13 @@
+[workspace]
+resolver = "2"
+members = ["crates/cli-kit", "crates/cli-kit-demo"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.100"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+cli-kit = { path = "crates/cli-kit" }
+clap = { version = "4", features = ["derive"] }
+anyhow = "1"

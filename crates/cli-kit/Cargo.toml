@@ -1,0 +1,11 @@
+[package]
+name = "cli-kit"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Presentation layer for friendly CLIs: declarative menus, form prompts, and aligned terminal rendering. Zero dependencies; argument parsing stays with clap."
+
+# Intentionally empty: cli-kit is std-only and must never depend on a
+# parser, so it can sit under any argument-parsing layer.
+[dependencies]

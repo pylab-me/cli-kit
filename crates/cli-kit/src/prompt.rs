@@ -1,0 +1,224 @@
+//! Line-based form prompts: fill in one missing value at a time.
+//!
+//! Prompts read whole lines from stdin. Reserved words navigate instead of
+//! becoming values: `q` / `back` / `cancel` leave the current form
+//! ([`PromptFlow::Back`]), `qq` / `quit` / `exit` leave the whole session
+//! ([`PromptFlow::QuitAll`]), and end-of-input counts as QuitAll. Navigation
+//! travels as a typed [`crate::Error::Interrupt`], so a handler never has
+//! to string-match a cancellation out of an error message.
+
+use std::io::{self, BufRead, Write};
+
+use crate::{Error, Result};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromptFlow {
+    /// Leave the current form or action; the owning menu stays open.
+    Back,
+    /// Leave the interactive session entirely.
+    QuitAll,
+}
+
+pub fn parse_prompt_flow(value: &str) -> Option<PromptFlow> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "q" | "back" | "cancel" => Some(PromptFlow::Back),
+        "qq" | "quit" | "exit" => Some(PromptFlow::QuitAll),
+        _ => None,
+    }
+}
+
+/// Read one line after showing `prompt`; `Ok(None)` is end-of-input.
+pub fn read_line_from(
+    input: &mut impl BufRead,
+    output: &mut impl Write,
+    prompt: &str,
+) -> Result<Option<String>> {
+    write!(output, "{prompt}")?;
+    output.flush()?;
+    let mut value = String::new();
+    if input.read_line(&mut value)? == 0 {
+        return Ok(None);
+    }
+    Ok(Some(value.trim().to_owned()))
+}
+
+/// Turn a raw line into a form value, converting navigation words and
+/// end-of-input into interrupts.
+fn form_value(value: Option<String>) -> Result<String> {
+    let flow = match value {
+        Some(value) => match parse_prompt_flow(&value) {
+            Some(flow) => flow,
+            None => return Ok(value),
+        },
+        None => PromptFlow::QuitAll,
+    };
+    Err(Error::Interrupt(flow))
+}
+
+pub fn prompt_line_from(
+    input: &mut impl BufRead,
+    output: &mut impl Write,
+    prompt: &str,
+) -> Result<String> {
+    form_value(read_line_from(input, output, prompt)?)
+}
+
+pub fn prompt_line(prompt: &str) -> Result<String> {
+    prompt_line_from(&mut io::stdin().lock(), &mut io::stdout().lock(), prompt)
+}
+
+/// Ask for a text value, offering `default` on an empty line. Re-asks while
+/// the line is empty and no default exists.
+pub fn ask_text_from(
+    input: &mut impl BufRead,
+    output: &mut impl Write,
+    label: &str,
+    default: Option<&str>,
+) -> Result<String> {
+    loop {
+        let prompt = match default {
+            Some(value) if !value.is_empty() => format!("{label} [{value}]: "),
+            _ => format!("{label}: "),
+        };
+        let value = prompt_line_from(input, output, &prompt)?;
+        if value.is_empty() {
+            if let Some(value) = default {
+                return Ok(value.to_string());
+            }
+            writeln!(output, "Please enter a value, or type 'q' to cancel.")?;
+            continue;
+        }
+        return Ok(value);
+    }
+}
+
+pub fn ask_text(label: &str, default: Option<&str>) -> Result<String> {
+    ask_text_from(
+        &mut io::stdin().lock(),
+        &mut io::stdout().lock(),
+        label,
+        default,
+    )
+}
+
+/// Ask a yes/no question; an empty line takes `default_yes`.
+pub fn ask_yes_no_from(
+    input: &mut impl BufRead,
+    output: &mut impl Write,
+    label: &str,
+    default_yes: bool,
+) -> Result<bool> {
+    let suffix = if default_yes { "[Y/n]" } else { "[y/N]" };
+    loop {
+        let value =
+            prompt_line_from(input, output, &format!("{label} {suffix}: "))?.to_ascii_lowercase();
+        match value.as_str() {
+            "" => return Ok(default_yes),
+            "y" | "yes" => return Ok(true),
+            "n" | "no" => return Ok(false),
+            _ => writeln!(output, "Please answer yes or no, or type 'q' to cancel.")?,
+        }
+    }
+}
+
+pub fn ask_yes_no(label: &str, default_yes: bool) -> Result<bool> {
+    ask_yes_no_from(
+        &mut io::stdin().lock(),
+        &mut io::stdout().lock(),
+        label,
+        default_yes,
+    )
+}
+
+/// Present a numbered list and read a choice by number or exact name.
+pub fn select_one_from(
+    input: &mut impl BufRead,
+    output: &mut impl Write,
+    label: &str,
+    items: &[String],
+) -> Result<String> {
+    if items.is_empty() {
+        writeln!(output, "No selectable items available for {label}.")?;
+        return Err(Error::Interrupt(PromptFlow::Back));
+    }
+    writeln!(output, "{label}:")?;
+    for (index, item) in items.iter().enumerate() {
+        writeln!(output, "  {}) {item}", index + 1)?;
+    }
+    loop {
+        let value = prompt_line_from(input, output, "> ")?;
+        if let Ok(index) = value.parse::<usize>()
+            && index >= 1
+            && index <= items.len()
+        {
+            return Ok(items[index - 1].clone());
+        }
+        if let Some(item) = items.iter().find(|item| item.as_str() == value) {
+            return Ok(item.clone());
+        }
+        writeln!(
+            output,
+            "Choose an item by number or exact name, or type 'q' to cancel."
+        )?;
+    }
+}
+
+pub fn select_one(label: &str, items: &[String]) -> Result<String> {
+    select_one_from(
+        &mut io::stdin().lock(),
+        &mut io::stdout().lock(),
+        label,
+        items,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    fn run<T>(
+        input: &str,
+        f: impl FnOnce(&mut Cursor<Vec<u8>>, &mut Vec<u8>) -> Result<T>,
+    ) -> (Result<T>, String) {
+        let mut reader = Cursor::new(input.as_bytes().to_vec());
+        let mut out = Vec::new();
+        let result = f(&mut reader, &mut out);
+        (result, String::from_utf8(out).unwrap())
+    }
+
+    #[test]
+    fn ask_text_returns_typed_value_and_default() {
+        let (typed, _) = run("alice\n", |i, o| ask_text_from(i, o, "Name", None));
+        assert_eq!(typed.unwrap(), "alice");
+        let (defaulted, _) = run("\n", |i, o| ask_text_from(i, o, "Name", Some("world")));
+        assert_eq!(defaulted.unwrap(), "world");
+    }
+
+    #[test]
+    fn navigation_words_become_interrupts_not_values() {
+        let (back, _) = run("q\n", |i, o| ask_text_from(i, o, "Name", None));
+        assert!(matches!(back, Err(Error::Interrupt(PromptFlow::Back))));
+        let (quit, _) = run("qq\n", |i, o| ask_yes_no_from(i, o, "Ok", true));
+        assert!(matches!(quit, Err(Error::Interrupt(PromptFlow::QuitAll))));
+        let (eof, _) = run("", |i, o| ask_text_from(i, o, "Name", None));
+        assert!(matches!(eof, Err(Error::Interrupt(PromptFlow::QuitAll))));
+    }
+
+    #[test]
+    fn ask_yes_no_defaults_and_parses() {
+        let (yes, _) = run("\n", |i, o| ask_yes_no_from(i, o, "Ok", true));
+        assert!(yes.unwrap());
+        let (no, _) = run("n\n", |i, o| ask_yes_no_from(i, o, "Ok", true));
+        assert!(!no.unwrap());
+    }
+
+    #[test]
+    fn select_one_accepts_number_and_exact_name() {
+        let items = vec!["wg0".to_string(), "wg1".to_string()];
+        let (by_number, _) = run("2\n", |i, o| select_one_from(i, o, "Iface", &items));
+        assert_eq!(by_number.unwrap(), "wg1");
+        let (by_name, _) = run("wg0\n", |i, o| select_one_from(i, o, "Iface", &items));
+        assert_eq!(by_name.unwrap(), "wg0");
+    }
+}
