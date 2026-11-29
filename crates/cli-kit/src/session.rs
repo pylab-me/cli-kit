@@ -17,7 +17,10 @@ use crate::menu::{
     DynMenuChoice, DynMenuSpec, MenuChoice, MenuSpec, run_dyn_menu_from, run_menu_from,
     write_action_header,
 };
-use crate::prompt::{PromptFlow, ask_parsed_from, ask_text_from, ask_yes_no_from, select_one_from};
+use crate::prompt::{
+    PromptFlow, ask_parsed_from, ask_parsed_with_default_from, ask_text_from, ask_yes_no_from,
+    select_one_from,
+};
 use crate::render::{Tone, colors_enabled, paint_with, write_section};
 use crate::{Result, action_flow};
 
@@ -107,6 +110,15 @@ impl<I: BufRead, O: Write> Session<I, O> {
         parse: impl FnMut(&str) -> std::result::Result<T, E>,
     ) -> Result<T> {
         ask_parsed_from(&mut self.input, &mut self.output, label, parse)
+    }
+
+    pub fn ask_parsed_with_default<T, E: Display>(
+        &mut self,
+        label: &str,
+        default: &str,
+        parse: impl FnMut(&str) -> std::result::Result<T, E>,
+    ) -> Result<T> {
+        ask_parsed_with_default_from(&mut self.input, &mut self.output, label, default, parse)
     }
 
     // -- menus ----------------------------------------------------------

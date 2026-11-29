@@ -51,6 +51,20 @@ pub use session::{ColorChoice, Session};
 pub enum Error {
     Io(io::Error),
     Interrupt(PromptFlow),
+    /// A handler's own error, carried through a presentation flow
+    /// unchanged. Menus and forms move values, not failure semantics:
+    /// when an action behind a menu fails with the application's error
+    /// type, it is boxed here so the caller recovers it exactly,
+    /// instead of the presentation layer inventing a paraphrase.
+    Application(Box<dyn std::error::Error + Send + Sync>),
+}
+
+impl Error {
+    /// Wrap an application (handler) error so it can travel through a
+    /// menu or form flow and be recovered by the caller as-is.
+    pub fn application(error: impl std::error::Error + Send + Sync + 'static) -> Self {
+        Error::Application(Box::new(error))
+    }
 }
 
 impl fmt::Display for Error {
@@ -59,6 +73,7 @@ impl fmt::Display for Error {
             Error::Io(error) => write!(f, "{error}"),
             Error::Interrupt(PromptFlow::Back) => f.write_str("form cancelled"),
             Error::Interrupt(PromptFlow::QuitAll) => f.write_str("interactive session ended"),
+            Error::Application(error) => write!(f, "{error}"),
         }
     }
 }
@@ -68,6 +83,7 @@ impl std::error::Error for Error {
         match self {
             Error::Io(error) => Some(error),
             Error::Interrupt(_) => None,
+            Error::Application(error) => Some(&**error),
         }
     }
 }
@@ -95,4 +111,22 @@ pub fn action_flow(result: Result<()>) -> Result<Option<PromptFlow>> {
 /// command normally, while real failures keep their error status.
 pub fn finish_session(result: Result<()>) -> Result<()> {
     action_flow(result).map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn application_errors_pass_through_action_flow_unchanged() {
+        let result: Result<()> = Err(Error::application(std::io::Error::other("handler failed")));
+        let Err(error) = action_flow(result) else {
+            panic!("application errors must stay errors, not navigation");
+        };
+        assert_eq!(format!("{error}"), "handler failed");
+        let Error::Application(inner) = error else {
+            panic!("application error must keep its variant");
+        };
+        assert_eq!(format!("{inner}"), "handler failed");
+    }
 }

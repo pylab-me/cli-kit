@@ -197,6 +197,44 @@ pub fn ask_parsed<T, E: std::fmt::Display>(
     )
 }
 
+/// Like [`ask_parsed_from`], but the prompt shows a default in brackets
+/// and an empty line is parsed as that default — the default goes
+/// through the same validation as a typed value, so a stale default is
+/// rejected and re-asked instead of slipping through unchecked.
+pub fn ask_parsed_with_default_from<T, E: std::fmt::Display>(
+    input: &mut impl BufRead,
+    output: &mut impl Write,
+    label: &str,
+    default: &str,
+    mut parse: impl FnMut(&str) -> std::result::Result<T, E>,
+) -> Result<T> {
+    loop {
+        let value = prompt_line_from(input, output, &format!("{label} [{default}]: "))?;
+        let candidate = if value.is_empty() { default } else { &value };
+        match parse(candidate) {
+            Ok(parsed) => return Ok(parsed),
+            Err(error) => writeln!(
+                output,
+                "Invalid value: {error}. Try again, or type 'q' to cancel."
+            )?,
+        }
+    }
+}
+
+pub fn ask_parsed_with_default<T, E: std::fmt::Display>(
+    label: &str,
+    default: &str,
+    parse: impl FnMut(&str) -> std::result::Result<T, E>,
+) -> Result<T> {
+    ask_parsed_with_default_from(
+        &mut io::stdin().lock(),
+        &mut io::stdout().lock(),
+        label,
+        default,
+        parse,
+    )
+}
+
 pub fn select_one(label: &str, items: &[String]) -> Result<String> {
     select_one_from(
         &mut io::stdin().lock(),
@@ -265,6 +303,28 @@ mod tests {
         assert_eq!(result.unwrap(), 3);
         assert!(out.contains("Invalid value: not a number"));
         assert!(out.contains("Invalid value: too big"));
+    }
+
+    #[test]
+    fn ask_parsed_with_default_parses_empty_line_as_default() {
+        let parse = |value: &str| value.parse::<u32>().map_err(|_| "not a number".to_string());
+        let (defaulted, out) = run("\n", |i, o| {
+            ask_parsed_with_default_from(i, o, "Count", "7", parse)
+        });
+        assert_eq!(defaulted.unwrap(), 7);
+        assert!(out.contains("Count [7]: "), "prompt shows the default: {out}");
+        let parse = |value: &str| value.parse::<u32>().map_err(|_| "not a number".to_string());
+        let (typed, _) = run("3\n", |i, o| {
+            ask_parsed_with_default_from(i, o, "Count", "7", parse)
+        });
+        assert_eq!(typed.unwrap(), 3);
+        // An invalid default is validated like typed input: re-ask.
+        let parse = |value: &str| value.parse::<u32>().map_err(|_| "not a number".to_string());
+        let (recovered, out) = run("\n5\n", |i, o| {
+            ask_parsed_with_default_from(i, o, "Count", "seven", parse)
+        });
+        assert_eq!(recovered.unwrap(), 5);
+        assert!(out.contains("Invalid value: not a number"), "{out}");
     }
 
     #[test]

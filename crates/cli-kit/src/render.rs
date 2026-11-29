@@ -74,7 +74,7 @@ pub fn write_section(
 ) -> Result<()> {
     let line = paint_with(&"─".repeat(64), Tone::Muted, false, color);
     writeln!(output, "\n{line}")?;
-    writeln!(output, "  {}", paint_with(title, Tone::Accent, true, color))?;
+    writeln!(output, "  {}", paint_with(title, Tone::Info, true, color))?;
     for text in detail {
         writeln!(output, "  {}", paint_with(text, Tone::Muted, false, color))?;
     }
