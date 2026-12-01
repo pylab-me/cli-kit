@@ -10,12 +10,13 @@
 
 use std::io::{self, IsTerminal};
 
-use anyhow::Result;
 use clap::{CommandFactory, Parser, Subcommand};
-use cli_kit::finish_session;
 use cli_kit::menu::{MenuItem, MenuSpec, run_submenu};
 use cli_kit::prompt::{ask_parsed, ask_text};
-use cli_kit::render::{Table, Tone, kv, print_kv_rows, print_message, print_section, status_badge};
+use cli_kit::render::{
+    Banner, Table, Tone, kv, print_banner, print_kv_rows, print_message, print_section,
+    status_badge,
+};
 
 #[derive(Parser, Debug)]
 #[command(
@@ -155,29 +156,43 @@ fn run_command(command: Commands) -> cli_kit::Result<()> {
     }
 }
 
-fn main() -> Result<()> {
+fn run() -> cli_kit::Result<()> {
     let cli = Cli::parse();
     match cli.command {
-        Some(command) => {
-            finish_session(run_command(command))?;
-            Ok(())
-        }
+        Some(command) => run_command(command),
         None if io::stdout().is_terminal() && io::stdin().is_terminal() => {
-            let result = run_submenu(&ROOT_MENU, |key| {
+            run_submenu(&ROOT_MENU, |key| {
                 let command = command_for_key(key).expect("menu keys map to commands");
                 run_command(command)
-            });
-            finish_session(result.map(|_| ()))?;
-            Ok(())
+            })
+            .map(|_| ())
         }
         None => {
-            println!("cli-kit-demo — dual-mode reference binary");
+            print_banner(
+                &Banner::new("cli-kit-demo")
+                    .with_version(env!("CARGO_PKG_VERSION"))
+                    .with_tagline("Dual-mode reference: menus guide, handlers work."),
+            );
             println!("Run it in a terminal with no arguments for the menu.\n");
             Cli::command().print_help()?;
             println!();
             Ok(())
         }
     }
+}
+
+/// The process entry point maps the flow result to an exit code with
+/// cli-kit's semantics: 0 success (including a menu session the user
+/// navigated out of), 130 user cancellation, 1 failure. Real errors are
+/// reported on stderr; a cancellation is not an error and stays silent.
+fn main() {
+    let result = run();
+    if let Err(error) = &result
+        && !matches!(error, cli_kit::Error::Interrupt(_))
+    {
+        eprintln!("error: {error}");
+    }
+    std::process::exit(cli_kit::exit_code(&result));
 }
 
 #[cfg(test)]

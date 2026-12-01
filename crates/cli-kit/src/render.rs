@@ -82,6 +82,68 @@ pub fn write_section(
     Ok(())
 }
 
+/// Application identity banner: name (with optional version), tagline,
+/// author — the compact block a program shows when run bare. When to
+/// show it is the application's policy; this only renders it.
+#[derive(Clone, Debug)]
+pub struct Banner {
+    name: String,
+    version: Option<String>,
+    tagline: Option<String>,
+    author: Option<String>,
+}
+
+impl Banner {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            version: None,
+            tagline: None,
+            author: None,
+        }
+    }
+
+    pub fn with_version(mut self, version: impl Into<String>) -> Self {
+        self.version = Some(version.into());
+        self
+    }
+
+    pub fn with_tagline(mut self, tagline: impl Into<String>) -> Self {
+        self.tagline = Some(tagline.into());
+        self
+    }
+
+    pub fn with_author(mut self, author: impl Into<String>) -> Self {
+        self.author = Some(author.into());
+        self
+    }
+
+    pub fn render(&self) -> String {
+        self.render_with(colors_enabled())
+    }
+
+    pub fn render_with(&self, color: bool) -> String {
+        let title = match &self.version {
+            Some(version) => format!("{} {version}", self.name),
+            None => self.name.clone(),
+        };
+        let mut out = paint_with(&title, Tone::Accent, true, color);
+        if let Some(tagline) = &self.tagline {
+            out.push('\n');
+            out.push_str(&paint_with(tagline, Tone::Muted, false, color));
+        }
+        if let Some(author) = &self.author {
+            out.push('\n');
+            out.push_str(&paint_with(author, Tone::Muted, false, color));
+        }
+        out
+    }
+}
+
+pub fn print_banner(banner: &Banner) {
+    println!("{}", banner.render());
+}
+
 pub fn print_section(title: &str, detail: &[&str]) {
     let color = colors_enabled();
     let _ = write_section(&mut io::stdout().lock(), title, detail, color);
@@ -493,6 +555,16 @@ mod tests {
             wrap_text("abcdefgh", 3),
             vec!["abc".to_string(), "def".to_string(), "gh".to_string()]
         );
+    }
+
+    #[test]
+    fn banner_renders_identity_lines() {
+        let banner = Banner::new("demo")
+            .with_version("1.2.3")
+            .with_tagline("does things")
+            .with_author("Ricky");
+        assert_eq!(banner.render_with(false), "demo 1.2.3\ndoes things\nRicky");
+        assert_eq!(Banner::new("demo").render_with(false), "demo");
     }
 
     #[test]

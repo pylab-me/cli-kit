@@ -28,6 +28,8 @@
 //! key-event loop, no cursor addressing, no redraw — it prints lines and
 //! reads lines, so output survives in scrollback and through pipes.
 
+pub mod converters;
+pub mod env;
 pub mod menu;
 pub mod prompt;
 pub mod render;
@@ -113,9 +115,49 @@ pub fn finish_session(result: Result<()>) -> Result<()> {
     action_flow(result).map(|_| ())
 }
 
+/// Process exit code for a completed command.
+pub const EXIT_OK: i32 = 0;
+/// Process exit code for a failed command.
+pub const EXIT_ERROR: i32 = 1;
+/// Process exit code for a command the user cancelled: 128 + SIGINT,
+/// the shell convention, so scripts can tell "cancelled" from both
+/// "succeeded" and "failed".
+pub const EXIT_CANCELLED: i32 = 130;
+
+/// Map a finished flow to the process exit code the application should
+/// exit with. A menu session that ends normally (the user navigated
+/// out) reaches the caller as `Ok`, hence 0; an interrupt that escapes
+/// a one-shot command or form is a cancellation, hence 130; real errors
+/// are 1 (usage errors never reach here — the parser exits with its own
+/// code first).
+pub fn exit_code(result: &Result<()>) -> i32 {
+    match result {
+        Ok(()) => EXIT_OK,
+        Err(Error::Interrupt(_)) => EXIT_CANCELLED,
+        Err(_) => EXIT_ERROR,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exit_codes_distinguish_ok_cancel_and_error() {
+        assert_eq!(exit_code(&Ok(())), EXIT_OK);
+        assert_eq!(
+            exit_code(&Err(Error::Interrupt(PromptFlow::Back))),
+            EXIT_CANCELLED
+        );
+        assert_eq!(
+            exit_code(&Err(Error::Interrupt(PromptFlow::QuitAll))),
+            EXIT_CANCELLED
+        );
+        assert_eq!(
+            exit_code(&Err(Error::Io(io::Error::other("boom")))),
+            EXIT_ERROR
+        );
+    }
 
     #[test]
     fn application_errors_pass_through_action_flow_unchanged() {

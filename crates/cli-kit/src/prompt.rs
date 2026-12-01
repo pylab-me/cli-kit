@@ -312,7 +312,10 @@ mod tests {
             ask_parsed_with_default_from(i, o, "Count", "7", parse)
         });
         assert_eq!(defaulted.unwrap(), 7);
-        assert!(out.contains("Count [7]: "), "prompt shows the default: {out}");
+        assert!(
+            out.contains("Count [7]: "),
+            "prompt shows the default: {out}"
+        );
         let parse = |value: &str| value.parse::<u32>().map_err(|_| "not a number".to_string());
         let (typed, _) = run("3\n", |i, o| {
             ask_parsed_with_default_from(i, o, "Count", "7", parse)

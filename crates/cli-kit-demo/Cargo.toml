@@ -1,6 +1,6 @@
 [package]
 name = "cli-kit-demo"
-version = "0.3.0"
+version = "0.3.1"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -9,4 +9,3 @@ description = "Reference binary showing the dual-mode pattern: clap parses, cli-
 [dependencies]
 cli-kit.workspace = true
 clap.workspace = true
-anyhow.workspace = true

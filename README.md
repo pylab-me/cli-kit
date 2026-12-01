@@ -53,11 +53,32 @@ interaction degrade to plain text), and Ctrl-C stays the terminal's.
   cell width (CJK = 2 cells, combining marks = 0) and all cutting/wrapping
   lands on grapheme boundaries. Colour policy: `NO_COLOR` wins,
   `CLICOLOR_FORCE` forces, otherwise a real terminal without `TERM=dumb`.
+- `converters` + `env` — one conversion semantics for every value
+  source: `parse_bool`, `parse_human_int`/`format_human_int` (decimal
+  K/M/G and binary Ki/Mi/Gi suffixes, exact integer arithmetic), and
+  environment reads (`get_env`, `is_env_true`, `env_human_int`) where
+  missing-or-blank counts as absent, plus a parse-only dotenv reader
+  (it never mutates the process environment). Semantics mirror the
+  `cells.cli` Python sister package.
+- exit codes — `exit_code()` maps a finished flow to the process exit
+  code: 0 success (including a menu session navigated out of), 130 user
+  cancellation (128 + SIGINT, so scripts can tell it apart), 1 failure.
+- `render::Banner` — the compact identity block (name, version,
+  tagline, author) a program shows when run bare.
 - `session` — a `Session` bundles input, output, and a `ColorChoice`
   (`Auto`/`Always`/`Never`, e.g. from a `--color` flag) so menus, forms,
   and rendering in one program share one policy and one pair of
   channels; menu actions receive the session, so their prompts never
   open a hidden second channel.
+
+## Planned for 0.4.0
+
+A `resolver` module: declarative source precedence for argument values
+(cli > env > config > prompt > default, order parameterised, `cli`
+first and `default` last), with every source sharing the same converter
+— today argv values are validated by the parser and prompt values by
+`ask_parsed`, but env/config values are each handler's own problem.
+Development happens on the `wip/0.4.0` branch.
 
 ## Demo
 
