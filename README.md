@@ -1,31 +1,47 @@
 # cli-kit
 
-Presentation layer for friendly command-line programs, extracted from the
-shared design of wg-friend and FlowArk's `flowark-cli`.
+**The presentation layer for friendly command-line programs.**
 
-## Layers
+cli-kit gives a Rust CLI the parts that make it pleasant to use by hand —
+guided menus, form-style prompts, aligned and tone-aware output, one
+conversion semantics for values from every source, and a defined exit-code
+contract — while staying strictly out of parsing and out of business logic.
+It is extracted from the shared design of wg-friend and FlowArk's
+`flowark-cli`, and ships as the presentation layer of FlowArk.
+
+Current release: **0.3.1** · Rust 1.100+ · Edition 2024 · Apache-2.0
+
+## Design
+
+A command-line program has three layers, and cli-kit is exactly one of them:
 
 | Layer | Owner | Job |
 |---|---|---|
 | Parse | clap (not included) | argv → typed command value: subcommands, validation, help, suggestions |
-| Present | **cli-kit** | Guide input (menus, form prompts) and render output (aligned tables, key-value blocks, semantic tones) |
+| Present | **cli-kit** | Guide input (menus, form prompts), render output (tables, key-value blocks, tones), convert values, define exit semantics |
 | Work | your handlers | Confirmation, persistence, and all command semantics |
 
-Rules that keep the layers honest:
+Four rules keep the layers honest:
 
-- cli-kit never imports a parser and has no UI-framework dependency; its
-  only dependencies are the `unicode-width` and `unicode-segmentation`
-  data tables (terminal cell width and grapheme boundaries are Unicode
-  data problems — approximating them with char counts misaligns CJK text
-  and can split combining characters). Swap clap for something smaller
-  later and nothing here changes.
-- A menu selection constructs the **same command value** the parser would
-  have produced and enters the **same handler**. The menu is another input
-  method for the command surface, never a second implementation.
-- Menus and prompts are **presentation and navigation only**. Handlers
-  keep confirmation, persistence, and activation semantics.
-- Dual-mode entry: arguments → direct handler; no arguments on a
-  terminal → menu; no arguments piped → banner + help.
+1. **cli-kit never imports a parser** and has no UI-framework dependency.
+   Its only dependencies are the `unicode-width` and `unicode-segmentation`
+   data tables: terminal cell width and grapheme boundaries are Unicode
+   data problems, and approximating them with character counts misaligns
+   CJK text and can split combining characters. Swap clap for something
+   smaller tomorrow and nothing here changes.
+2. **The menu is an input method, not a second implementation.** A menu
+   selection constructs the *same command value* the parser would have
+   produced and enters the *same handler*.
+3. **Menus and prompts are presentation and navigation only.** Handlers
+   keep confirmation, persistence, and activation semantics.
+4. **One program, one session.** A `Session` bundles input, output, and
+   colour policy, so menus, forms, and rendering share one pair of
+   channels; menu actions receive the session and never open a hidden
+   second channel.
+
+The reference entry shape is dual-mode: arguments → the parser and the
+handler directly; no arguments on a terminal → the menu; no arguments
+piped → banner and help.
 
 ## Not a TUI
 
@@ -34,58 +50,131 @@ key-event loop, no cursor addressing, no redraw. It prints lines and reads
 lines. Output survives in scrollback, works through pipes (colour and
 interaction degrade to plain text), and Ctrl-C stays the terminal's.
 
-## Contents
+## Modules
 
-- `menu` — two shapes sharing one core: static `MenuSpec`/`MenuItem`
-  constants for fixed workflows, and owned `DynMenuSpec`/`DynMenuItem`
-  built at runtime from live state (interfaces, clients, sessions).
-  Declaration order is operator workflow order. Specs are built through
-  constructors (`#[non_exhaustive]`), so the API can grow fields without
-  breaking declarations.
-- `prompt` — `ask_text`, `ask_yes_no`, `select_one`, and
-  `ask_parsed::<T>` (parse + validate with retry, so handlers never
-  hand-roll validation loops). Reserved words navigate (`q`/`cancel` =
-  back, `qq`/`quit` = exit) and travel as a typed `PromptFlow`
-  interrupt, never as stringly-typed errors.
-- `render` — `Tone`, `Table`, `KvRow`, `status_badge` (with
-  `status_badge_with` for application-injected vocabulary), section
-  headings, `wrap_text`, `truncate_middle`. All alignment uses terminal
-  cell width (CJK = 2 cells, combining marks = 0) and all cutting/wrapping
-  lands on grapheme boundaries. Colour policy: `NO_COLOR` wins,
-  `CLICOLOR_FORCE` forces, otherwise a real terminal without `TERM=dumb`.
-- `converters` + `env` — one conversion semantics for every value
-  source: `parse_bool`, `parse_human_int`/`format_human_int` (decimal
-  K/M/G and binary Ki/Mi/Gi suffixes, exact integer arithmetic), and
-  environment reads (`get_env`, `is_env_true`, `env_human_int`) where
-  missing-or-blank counts as absent, plus a parse-only dotenv reader
-  (it never mutates the process environment). Semantics mirror the
-  `cells.cli` Python sister package.
-- exit codes — `exit_code()` maps a finished flow to the process exit
-  code: 0 success (including a menu session navigated out of), 130 user
-  cancellation (128 + SIGINT, so scripts can tell it apart), 1 failure.
-- `render::Banner` — the compact identity block (name, version,
-  tagline, author) a program shows when run bare.
-- `session` — a `Session` bundles input, output, and a `ColorChoice`
-  (`Auto`/`Always`/`Never`, e.g. from a `--color` flag) so menus, forms,
-  and rendering in one program share one policy and one pair of
-  channels; menu actions receive the session, so their prompts never
-  open a hidden second channel.
+### `menu` — guided navigation
 
-## Planned for 0.4.0
+Two spec shapes over one core: static `MenuSpec`/`MenuItem` constants for
+fixed workflows, and owned `DynMenuSpec`/`DynMenuItem` built at runtime
+from live state (interfaces, clients, sessions). Declaration order is
+operator workflow order. Specs are constructed through builder methods and
+are `#[non_exhaustive]`, so the API can grow without breaking existing
+declarations. Runners: `run_menu`, `run_submenu`, `run_dyn_menu`,
+`run_dyn_submenu`.
 
-A `resolver` module: declarative source precedence for argument values
-(cli > env > config > prompt > default, order parameterised, `cli`
-first and `default` last), with every source sharing the same converter
-— today argv values are validated by the parser and prompt values by
-`ask_parsed`, but env/config values are each handler's own problem.
-Development happens on the `wip/0.4.0` branch.
+### `prompt` — form-style input
+
+`ask_text`, `ask_yes_no`, `select_one`, and `ask_parsed::<T>` — the latter
+parses and validates with retry, so handlers never hand-roll validation
+loops; `ask_parsed_with_default` shows the default in brackets and runs it
+through the same validation as a typed value. Reserved words navigate
+(`q`/`back`/`cancel` = back, `qq`/`quit`/`exit` = quit the session, EOF =
+quit) and travel as a typed `PromptFlow` interrupt inside `Error`, never
+as stringly-typed failures.
+
+### `render` — terminal output
+
+`Tone` (semantic colour roles), `Table`, `KvRow`, `status_badge` — with
+`status_badge_with` for applications that inject their own status
+vocabulary — section headings, messages, `wrap_text`, `truncate_middle`,
+and `Banner`, the compact identity block (name, version, tagline, author)
+a program shows when run bare. All alignment uses terminal cell width
+(CJK = 2 cells, combining marks = 0; `display_width_cjk` is available for
+ambiguous-width locales) and all cutting and wrapping lands on grapheme
+boundaries. Colour policy: `NO_COLOR` wins, `CLICOLOR_FORCE` forces,
+otherwise a real terminal without `TERM=dumb`.
+
+### `session` — one channel pair, one policy
+
+`Session` bundles a buffered input, an output, and a `ColorChoice`
+(`Auto`/`Always`/`Never`, e.g. fed from a `--color` flag). Free functions
+exist for one-shot stdio use; a program that mixes menus, forms, and
+rendering should drive everything through a session.
+
+### `converters` — one semantics for every value
+
+`parse_bool` (strict: unknown tokens are an error), `parse_human_int` /
+`format_human_int` for human quantities — decimal `K/M/G/T/P` suffixes
+(powers of 1000) and binary `Ki/Mi/Gi/Ti/Pi` (powers of 1024), parsed with
+exact integer arithmetic and truncated toward zero, formatted to at most
+one decimal with round-half-even — and `parse_human_int_or_default` for
+configuration sources where a bad value must not take the program down.
+The truthy/falsy token sets are public constants (`TRUTHY_VALUES`:
+`1 true yes on y t enabled`; `FALSY_VALUES`: `0 false no off n f
+disabled`, matched case-insensitively). These semantics are shared with
+`cells.cli`, cli-kit's Python sister package, so a quantity or a flag
+means the same thing in both ecosystems.
+
+### `env` — environment variables, read consistently
+
+`get_env` trims values and treats missing-or-blank as absent, so callers
+never distinguish unset from set-but-empty. On top of it: `get_env_or`,
+`is_env_true` (lenient read against `TRUTHY_VALUES`, with a default),
+`env_human_int`, and `get_env_as::<T>` (`FromStr`). The module also parses
+dotenv files (`parse_env_str` / `parse_env_file`: `KEY=VALUE`, optional
+`export`, comments, one pair of matching quotes) — **parse-only**: it
+returns the entries and never mutates the process environment, because
+whether file values may override the real environment is a deployment
+decision for the application, not for a parsing helper.
+
+### Errors and exit codes
+
+`Error` has three variants: `Io`, `Interrupt(PromptFlow)` for navigation,
+and `Application`, which carries a handler's own error type through a
+menu or form flow unchanged — the presentation layer moves values, not
+failure semantics. `finish_session` unwraps navigation for standalone
+commands; `exit_code` maps a finished flow to the process exit code:
+
+| Code | Meaning |
+|---|---|
+| 0 | Success — including a menu session the user navigated out of |
+| 130 | User cancellation (128 + SIGINT), so scripts can tell it apart |
+| 1 | Failure |
+
+Usage errors never reach this mapping: the parser exits with its own
+code first.
+
+## Usage
+
+```rust
+use cli_kit::Session;
+
+fn main() {
+    let result = run();
+    if let Err(error) = &result
+        && !matches!(error, cli_kit::Error::Interrupt(_))
+    {
+        eprintln!("error: {error}");
+    }
+    std::process::exit(cli_kit::exit_code(&result));
+}
+
+fn run() -> cli_kit::Result<()> {
+    // Parse argv with clap; when no command was given and the terminal
+    // is interactive, run the menu instead — both paths build the same
+    // command value and call the same handler.
+    Ok(())
+}
+```
+
+The demo crate is the complete, runnable version of this pattern.
 
 ## Demo
 
-`cli-kit-demo` is the reference binary:
+`cli-kit-demo` is the reference binary for the dual-mode pattern:
 
 ```sh
-cargo run -p cli-kit-demo -- status     # clap path
-cargo run -p cli-kit-demo -- greet Ada  # clap path, value supplied
+cargo run -p cli-kit-demo -- status     # parser path
+cargo run -p cli-kit-demo -- greet Ada  # parser path, value supplied
 cargo run -p cli-kit-demo               # in a terminal: menu path
+cargo run -p cli-kit-demo count         # validated prompt (ask_parsed)
 ```
+
+## Roadmap
+
+**0.4.0 — `resolver`** (in development on the `wip/0.4.0` branch):
+declarative source precedence for argument values — cli > env > config >
+prompt > default, order parameterised, `cli` first and `default` last —
+with every source sharing the same converter, a present-but-invalid
+winning value treated as an error rather than a fallthrough, and the
+winning source reported back to the caller.
