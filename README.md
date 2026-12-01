@@ -71,14 +71,16 @@ interaction degrade to plain text), and Ctrl-C stays the terminal's.
   channels; menu actions receive the session, so their prompts never
   open a hidden second channel.
 
-## Planned for 0.4.0
+## In development for 0.4.0 (on the `wip/0.4.0` branch)
 
 A `resolver` module: declarative source precedence for argument values
 (cli > env > config > prompt > default, order parameterised, `cli`
 first and `default` last), with every source sharing the same converter
-— today argv values are validated by the parser and prompt values by
-`ask_parsed`, but env/config values are each handler's own problem.
-Development happens on the `wip/0.4.0` branch.
+— previously argv values were validated by the parser and prompt values
+by `ask_parsed`, but env/config values were each handler's own problem.
+A present-but-invalid winning value is an error, never a silent
+fallthrough, and the resolution reports which source supplied the
+value.
 
 ## Demo
 

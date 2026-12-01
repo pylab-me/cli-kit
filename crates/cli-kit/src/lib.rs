@@ -33,6 +33,7 @@ pub mod env;
 pub mod menu;
 pub mod prompt;
 pub mod render;
+pub mod resolver;
 pub mod session;
 
 use std::fmt;
@@ -43,7 +44,8 @@ pub use menu::{
     run_dyn_submenu, run_menu, run_submenu,
 };
 pub use prompt::PromptFlow;
-pub use render::Tone;
+pub use render::{Banner, Tone};
+pub use resolver::{Resolution, ResolutionError, Source};
 pub use session::{ColorChoice, Session};
 
 /// Errors a presentation flow can end with. `Interrupt` is navigation, not
