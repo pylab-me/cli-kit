@@ -235,6 +235,86 @@ pub fn ask_parsed_with_default<T, E: std::fmt::Display>(
     )
 }
 
+/// Ask for a secret (a password or token) with terminal echo disabled.
+///
+/// A secret is read raw, unlike the other form prompts: navigation
+/// words are *not* intercepted (a password may literally be "q"), the
+/// line is not trimmed beyond its line ending (leading and trailing
+/// spaces are part of the secret), and the value is never written to
+/// the output. An empty line returns an empty secret — whether that is
+/// acceptable, and whether to ask for a confirmation entry, is the
+/// caller's policy.
+///
+/// Echo control is best effort: on Unix it goes through the `stty`
+/// utility against the controlling terminal, which reaches the same
+/// termios switch without unsafe code or platform dependencies. When
+/// there is no controlling terminal (piped input, tests) or the
+/// platform is not Unix, the line is simply read as-is. Echo is
+/// restored before returning on every path, and a newline is written
+/// to the output afterwards because the user's Enter was not echoed.
+pub fn ask_secret_from(
+    input: &mut impl BufRead,
+    output: &mut impl Write,
+    label: &str,
+) -> Result<String> {
+    write!(output, "{label}: ")?;
+    output.flush()?;
+    let echo = EchoGuard::disable();
+    let mut value = String::new();
+    let read = input.read_line(&mut value);
+    drop(echo);
+    let _ = writeln!(output);
+    match read {
+        Ok(0) => Err(Error::Interrupt(PromptFlow::QuitAll)),
+        Ok(_) => Ok(value.trim_end_matches(['\r', '\n']).to_owned()),
+        Err(error) => Err(Error::from(error)),
+    }
+}
+
+pub fn ask_secret(label: &str) -> Result<String> {
+    ask_secret_from(&mut io::stdin().lock(), &mut io::stdout().lock(), label)
+}
+
+/// Best-effort terminal echo suppression for [`ask_secret_from`].
+/// Construction never fails: without a controlling terminal the guard
+/// is inert and the read proceeds with echo untouched.
+struct EchoGuard {
+    active: bool,
+}
+
+impl EchoGuard {
+    fn disable() -> Self {
+        Self {
+            active: set_echo(false),
+        }
+    }
+}
+
+impl Drop for EchoGuard {
+    fn drop(&mut self) {
+        if self.active {
+            set_echo(true);
+        }
+    }
+}
+
+#[cfg(unix)]
+fn set_echo(on: bool) -> bool {
+    let Ok(tty) = std::fs::File::open("/dev/tty") else {
+        return false;
+    };
+    std::process::Command::new("stty")
+        .arg(if on { "echo" } else { "-echo" })
+        .stdin(tty)
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+#[cfg(not(unix))]
+fn set_echo(_on: bool) -> bool {
+    false
+}
+
 pub fn select_one(label: &str, items: &[String]) -> Result<String> {
     select_one_from(
         &mut io::stdin().lock(),
@@ -328,6 +408,27 @@ mod tests {
         });
         assert_eq!(recovered.unwrap(), 5);
         assert!(out.contains("Invalid value: not a number"), "{out}");
+    }
+
+    #[test]
+    fn ask_secret_returns_raw_value_without_navigation_or_trimming() {
+        let (value, out) = run("  p@ss word \n", |i, o| ask_secret_from(i, o, "Password"));
+        assert_eq!(value.unwrap(), "  p@ss word ");
+        assert!(out.contains("Password: "), "{out}");
+        assert!(!out.contains("p@ss"), "secret reached the output: {out}");
+        // Navigation words are values in a secret, never interrupts.
+        let (value, _) = run("q\n", |i, o| ask_secret_from(i, o, "Password"));
+        assert_eq!(value.unwrap(), "q");
+        let (value, _) = run("quit\n", |i, o| ask_secret_from(i, o, "Password"));
+        assert_eq!(value.unwrap(), "quit");
+    }
+
+    #[test]
+    fn ask_secret_empty_line_is_empty_and_eof_interrupts() {
+        let (empty, _) = run("\n", |i, o| ask_secret_from(i, o, "Password"));
+        assert_eq!(empty.unwrap(), "");
+        let (eof, _) = run("", |i, o| ask_secret_from(i, o, "Password"));
+        assert!(matches!(eof, Err(Error::Interrupt(PromptFlow::QuitAll))));
     }
 
     #[test]

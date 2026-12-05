@@ -18,8 +18,8 @@ use crate::menu::{
     write_action_header,
 };
 use crate::prompt::{
-    PromptFlow, ask_parsed_from, ask_parsed_with_default_from, ask_text_from, ask_yes_no_from,
-    select_one_from,
+    PromptFlow, ask_parsed_from, ask_parsed_with_default_from, ask_secret_from, ask_text_from,
+    ask_yes_no_from, select_one_from,
 };
 use crate::render::{Tone, colors_enabled, paint_with, write_section};
 use crate::{Result, action_flow};
@@ -119,6 +119,13 @@ impl<I: BufRead, O: Write> Session<I, O> {
         parse: impl FnMut(&str) -> std::result::Result<T, E>,
     ) -> Result<T> {
         ask_parsed_with_default_from(&mut self.input, &mut self.output, label, default, parse)
+    }
+
+    /// Ask for a secret with terminal echo disabled (best effort; see
+    /// [`crate::prompt::ask_secret_from`]). The value is read raw: no
+    /// navigation words, no trimming, never echoed to the output.
+    pub fn ask_secret(&mut self, label: &str) -> Result<String> {
+        ask_secret_from(&mut self.input, &mut self.output, label)
     }
 
     // -- menus ----------------------------------------------------------
@@ -243,6 +250,19 @@ mod tests {
         let text = String::from_utf8(output).unwrap();
         assert!(text.contains("Hello, Ada."));
         assert!(!text.contains("\x1b["), "Never must not paint: {text}");
+    }
+
+    #[test]
+    fn session_ask_secret_reads_raw_value_from_the_shared_input() {
+        let input = Cursor::new(b" s3cret \n".to_vec());
+        let mut session = Session::new(input, Vec::new(), ColorChoice::Never);
+        assert_eq!(session.ask_secret("Password").unwrap(), " s3cret ");
+        let (_, output) = session.into_parts();
+        let text = String::from_utf8(output).unwrap();
+        assert!(
+            !text.contains("s3cret"),
+            "secret reached the output: {text}"
+        );
     }
 
     #[test]

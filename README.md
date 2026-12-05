@@ -67,7 +67,11 @@ declarations. Runners: `run_menu`, `run_submenu`, `run_dyn_menu`,
 `ask_text`, `ask_yes_no`, `select_one`, and `ask_parsed::<T>` — the latter
 parses and validates with retry, so handlers never hand-roll validation
 loops; `ask_parsed_with_default` shows the default in brackets and runs it
-through the same validation as a typed value. Reserved words navigate
+through the same validation as a typed value. `ask_secret` reads a
+password or token raw — no navigation words, no trimming, never echoed
+to the output — with terminal echo disabled on a best-effort basis
+(`stty` against the controlling terminal on Unix; a plain read when
+there is no terminal). Reserved words navigate
 (`q`/`back`/`cancel` = back, `qq`/`quit`/`exit` = quit the session, EOF =
 quit) and travel as a typed `PromptFlow` interrupt inside `Error`, never
 as stringly-typed failures.
@@ -117,6 +121,22 @@ returns the entries and never mutates the process environment, because
 whether file values may override the real environment is a deployment
 decision for the application, not for a parsing helper.
 
+### `resolver` — declarative source precedence
+
+One argument can arrive from several places — argv, an environment
+variable, a config file, an interactive prompt, a built-in default. A
+`resolver` chain declares the order per argument (`Source::cli`,
+`Source::env`, `Source::config`, `Source::prompt`, `Source::default`),
+with two structural rules: `cli` is always first and `default` always
+last and always carrying a value, so resolution is total. Every
+candidate runs through the same converter, so a value means the same
+thing wherever it came from; a present-but-invalid winning value is an
+error, never a silent fallthrough to the next source. The `Resolution`
+reports which source supplied the value (provenance). The pure
+`resolve` treats the prompt position as absent; `resolve_in_session`
+asks the user when the walk reaches it, offering the chain's default
+as the bracketed prompt default.
+
 ### Errors and exit codes
 
 `Error` has three variants: `Io`, `Interrupt(PromptFlow)` for navigation,
@@ -159,6 +179,7 @@ fn run() -> cli_kit::Result<()> {
 
 The demo crate is the complete, runnable version of this pattern.
 
+
 ## Demo
 
 `cli-kit-demo` is the reference binary for the dual-mode pattern:
@@ -169,12 +190,3 @@ cargo run -p cli-kit-demo -- greet Ada  # parser path, value supplied
 cargo run -p cli-kit-demo               # in a terminal: menu path
 cargo run -p cli-kit-demo count         # validated prompt (ask_parsed)
 ```
-
-## Roadmap
-
-**0.4.0 — `resolver`** (in development on the `wip/0.4.0` branch):
-declarative source precedence for argument values — cli > env > config >
-prompt > default, order parameterised, `cli` first and `default` last —
-with every source sharing the same converter, a present-but-invalid
-winning value treated as an error rather than a fallthrough, and the
-winning source reported back to the caller.
